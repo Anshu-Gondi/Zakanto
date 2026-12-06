@@ -1,0 +1,47 @@
+[package]
+name = "zakanto"
+version = "0.1.0"
+edition = "2024"
+authors = ["Anshu Gondi"]
+license = "Apache-2.0"
+description = "Sub-microsecond device fingerprinting, Blake3 key derivation, and binary-sealed runtime integrity for Rust, Zig, and C++"
+readme = "readme.md"
+repository = "https://github.com/anshugondi/Zakanto"
+keywords = ["security", "integrity", "ffi", "zig", "licensing"]
+categories = ["cryptography", "hardware-support", "embedded"]
+include = [
+    "Cargo.toml",
+    "LICENSE",
+    "readme.md",
+    "build.rs",
+    "src/**",
+    "include/**",
+    "zig_core/build.zig",
+    "zig_core/build.zig.zon",
+    "zig_core/src/**",
+]
+
+[lib]
+name = "zakanto"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "zakanto-keygen"
+path = "src/bin/zakanto-keygen.rs"
+
+[dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+
+[dev-dependencies]
+rand_core = { version = "0.6", features = ["std"] }
+
+[build-dependencies]
+bindgen = "0.72.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

@@ -1,0 +1,10 @@
+/target
+**/.zig-cache
+**/zig-cache
+**/zig-out
+*.o
+*.a
+*.so
+*.dll
+*.dylib
+.DS_Store
