@@ -32,6 +32,7 @@ path = "src/bin/zakanto-keygen.rs"
 
 [dependencies]
 ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["std"] }
 
 [dev-dependencies]
 rand_core = { version = "0.6", features = ["std"] }
