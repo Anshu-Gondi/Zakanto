@@ -2,6 +2,16 @@ const std = @import("std");
 const builtin = @import("builtin");
 const types = @import("types.zig");
 
+const darwin_c = if (builtin.os.tag == .macos or builtin.os.tag == .ios) struct {
+    pub extern "c" fn sysctlbyname(
+        name: [*:0]const u8,
+        oldp: ?*anyopaque,
+        oldlenp: ?*usize,
+        newp: ?*const anyopaque,
+        newlen: usize,
+    ) c_int;
+} else struct {};
+
 pub fn probeSimdChecksum() u64 {
     const Lanes = 8;
     const Vec = @Vector(Lanes, f32);
@@ -46,13 +56,13 @@ fn macosHasAmx() bool {
     if (comptime builtin.os.tag != .macos) return false;
     var amx_ver: c_int = 0;
     var len: usize = @sizeOf(c_int);
-    std.posix.sysctlbynameZ(
+    if (darwin_c.sysctlbyname(
         "hw.optional.amx_version",
         &amx_ver,
         &len,
         null,
         0,
-    ) catch return false;
+    ) != 0) return false;
     return amx_ver > 0;
 }
 
@@ -185,14 +195,14 @@ fn probeMacosThreadCounts(logical_fallback: u64) ?types.ThreadCounts {
 
     var phys: c_int = 0;
     var phys_len: usize = @sizeOf(c_int);
-    std.posix.sysctlbynameZ("hw.physicalcpu", &phys, &phys_len, null, 0) catch return null;
+    if (darwin_c.sysctlbyname("hw.physicalcpu", &phys, &phys_len, null, 0) != 0) return null;
     if (phys <= 0) return null;
 
     var log: c_int = 0;
     var log_len: usize = @sizeOf(c_int);
-    std.posix.sysctlbynameZ("hw.logicalcpu", &log, &log_len, null, 0) catch {
+    if (darwin_c.sysctlbyname("hw.logicalcpu", &log, &log_len, null, 0) != 0) {
         return types.ThreadCounts.init(0, @intCast(phys));
-    };
+    }
 
     const p: u64 = @intCast(phys);
     const l: u64 = if (log > 0) @intCast(log) else logical_fallback;
