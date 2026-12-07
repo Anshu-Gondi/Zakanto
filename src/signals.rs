@@ -103,11 +103,22 @@ pub fn collect_normalized_machine_id() -> Vec<u8> {
             .output()
         {
             if out.status.success() {
-                let norm = String::from_utf8_lossy(&out.stdout)
-                    .trim()
-                    .to_ascii_lowercase();
-                if !norm.is_empty() {
-                    parts.push(norm);
+                let text = String::from_utf8_lossy(&out.stdout);
+                let mut found_specific = false;
+                for line in text.lines() {
+                    if line.contains("IOPlatformUUID") || line.contains("IOPlatformSerialNumber") {
+                        let norm = line.trim().to_ascii_lowercase();
+                        if !norm.is_empty() && !parts.contains(&norm) {
+                            parts.push(norm);
+                            found_specific = true;
+                        }
+                    }
+                }
+                if !found_specific {
+                    let norm = text.trim().to_ascii_lowercase();
+                    if !norm.is_empty() && !parts.contains(&norm) {
+                        parts.push(norm);
+                    }
                 }
             }
         }
