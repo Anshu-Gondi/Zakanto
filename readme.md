@@ -12,9 +12,9 @@ It binds application execution and runtime parameters to a target machine using 
 
 `Zakanto` is built around a clean, dependency-free native boundary so your core protection stays decoupled from heavy runtime wrappers:
 
-- **Standard Native SDK (Rust & C/C++):** Direct Rust crate integration (`rlib`) and stable C-ABI static/shared libraries (`libzakanto.a` / `libzakanto.so` / `zakanto.dll` + `include/zakanto.h`) for native C, C++, Zig, and Rust codebases.
-- **Standalone Operator CLI (`zakanto-keygen`):** Offline Ed25519 keypair generation and signed license token minting (`tier`, `max_devices`, `expires_unix`, hardware/domain binding) for vendors and release pipelines.
-- **B2B Private Builds & Custom Language Bridges:** For enterprise teams requiring private customized builds, dedicated domain salts/sealing profiles, or managed bindings into **Python**, **JavaScript/TypeScript**, **Java**, or custom **Rust / C / C++** architectures, private commercial builds and integration agreements are available upon request.
+* **Standard Native SDK (Rust & C/C++):** Direct Rust crate integration (`rlib`) and stable C-ABI static/shared libraries (`libzakanto.a` / `libzakanto.so` / `zakanto.dll` + `include/zakanto.h`) for native C, C++, Zig, and Rust codebases.
+* **Standalone Operator CLI (`zakanto-keygen`):** Offline Ed25519 keypair generation and signed license token minting (`tier`, `max_devices`, `expires_unix`, hardware/domain binding) for vendors and release pipelines.
+* **B2B Private Builds & Custom Language Bridges:** For enterprise teams requiring private customized builds, dedicated domain salts/sealing profiles, or managed bindings into **Python**, **JavaScript/TypeScript**, **Java**, or custom **Rust / C / C++** architectures, private commercial builds and integration agreements are available upon request.
 
 ---
 
@@ -23,17 +23,21 @@ It binds application execution and runtime parameters to a target machine using 
 Rather than relying on a single binary `if (is_valid)` branch that can be trivially patched in a disassembler, `Zakanto` uses **keyed computation (runtime unmasking)**:
 
 1. **OS & Hardware Signal Collection (Rust + Zig):**
-   - **OS Identifiers:** Collects and normalizes platform-specific machine identifiers (Linux `/etc/machine-id` & DMI UUID, Windows Registry `MachineGuid`, macOS `IOPlatformUUID`, Android `ro.build.fingerprint`).
-   - **CPU & SIMD Profiling:** Probes logical thread counts, ISA feature flags (`SSE4.2`, `AVX2`, `AVX-512`, `NEON`, `DOTPROD`, `AES-NI`), and executes an 8-lane `@mulAdd` vector checksum.
-   - **Install Anchor:** Tracks persistent `first_run_unix_secs` alongside per-run telemetry and entropy seeds.
+* **OS Identifiers:** Collects and normalizes platform-specific machine identifiers (Linux `/etc/machine-id` & DMI UUID, Windows Registry `MachineGuid`, macOS `IOPlatformUUID` / `IOPlatformSerialNumber`, Android `ro.build.fingerprint`).
+* **CPU & SIMD Profiling:** Probes logical thread counts, core topology (`ThreadCounts` tracking `dual_thread_cores` and `single_thread_cores` packed into a 64-bit topology word), ISA feature flags (`SSE4.2`, `AVX2`, `AVX-512`, `NEON`, `DOTPROD`, `AES-NI`, plus Apple/ARM `AMX` via `hw.optional.amx_version`, `NEON FP16`, and `SHA512`), and executes an 8-lane `@mulAdd` vector checksum.
+* **Install Anchor & Topology-Aware Entropy:** Tracks persistent `first_run_unix_secs` alongside per-run telemetry and mixes `hw_entropy_seed` with rotated hardware/SIMD/feature inputs and packed core-topology counts (`pack64()`) via `SplitMix64`.
+
 
 2. **Blake3 Key Derivation (Zig):**
-   - Derives a deterministic, 64-byte cache-aligned 256-bit device key (`AlignedKey32`) using domain-separated **Blake3** (`kinetib.zakanto.v3`) over the normalized OS ID, domain salt, SIMD checksum, CPU features, and install timestamp.
+* Derives a deterministic, 64-byte cache-aligned 256-bit device key (`AlignedKey32`) using domain-separated **Blake3** (`kinetib.zakanto.v3`) over the normalized OS ID, domain salt, SIMD checksum, CPU features, topology-sensitive entropy seed, and install timestamp.
+
 
 3. **Constant-Time Verification, Sealing & Runtime Unmasking (Zig + Rust):**
-   - Verifies enrolled keys via constant-time bitwise XOR accumulation (`zakanto_verify_key_ct`) to eliminate early-exit timing side channels.
-   - Supports Ed25519 signed license validation, local binding integrity audits, and hardware re-bind recovery workflows (`enrollment.rs`, `license.rs`, `seal.rs`).
-   - Exposes `zakanto_unmask_word` to derive key-dependent 64-bit runtime constants/gates—if a binary is cloned to an unauthorized machine, derived runtime values corrupt naturally without brittle branch checks.
+* Verifies enrolled keys via constant-time bitwise XOR accumulation (`zakanto_verify_key_ct`) to eliminate early-exit timing side channels.
+* Supports Ed25519 signed license validation, clock-rollback detection, local binding integrity audits, and hardware re-bind recovery workflows (`enrollment.rs`, `license.rs`, `seal.rs`).
+* Exposes `zakanto_unmask_word` to derive key-dependent 64-bit runtime constants/gates—if a binary is cloned to an unauthorized machine, derived runtime values corrupt naturally without brittle branch checks.
+
+
 
 ---
 
@@ -42,39 +46,43 @@ Rather than relying on a single binary `if (is_valid)` branch that can be trivia
 ```text
 Zakanto/
 ├── Cargo.toml
-├── build.rs                  # Cross-target Zig build & bindgen C-ABI generator
+├── build.rs                      # Cross-target Zig build & bindgen C-ABI generator
 ├── readme.md
+├── .github/
+│   └── workflows/
+│       └── release.yml           # Pre-release Zig/Rust tests, binary smoke checks, & multi-target release packaging
 ├── include/
-│   └── zakanto.h             # Stable C ABI header for C, C++, Rust, and FFI consumers
+│   └── zakanto.h                 # Stable C ABI header for C, C++, Rust, and FFI consumers
 ├── src/
-│   ├── lib.rs                # Public SDK surface & re-exports
-│   ├── ffi.rs                # Safe Rust bindings over the Zig C-ABI core
-│   ├── signals.rs            # Cross-platform OS hardware/machine ID collectors
-│   ├── enrollment.rs         # First-run enrollment, startup verification, & recovery
-│   ├── license.rs            # Signed license token parsing & Ed25519 verification
-│   ├── seal.rs               # Runtime sealing & integrity auditing
-│   ├── error.rs              # Structured SDK error types
+│   ├── lib.rs                    # Public SDK surface & re-exports
+│   ├── ffi.rs                    # Safe Rust bindings over the Zig C-ABI core
+│   ├── signals.rs                # Cross-platform OS hardware/machine ID collectors
+│   ├── enrollment.rs             # First-run enrollment, startup verification, & recovery
+│   ├── license.rs                # Signed license token parsing & Ed25519 verification
+│   ├── seal.rs                   # Runtime sealing & integrity auditing
+│   ├── error.rs                  # Structured SDK error types
 │   └── bin/
-│       └── zakanto-keygen.rs # Offline keypair & signed license generator CLI
+│       └── zakanto-keygen.rs     # Offline keypair & signed license generator CLI
 └── zig_core/
-    ├── build.zig             # Zig 0.17.1 static PIC library build configuration
-    ├── build.zig.zon         # Zig package manifest
+    ├── build.zig                 # Zig 0.17.1 static PIC library build configuration
+    ├── build.zig.zon             # Zig package manifest (v0.2.0, minimum Zig 0.17.1)
     └── src/
-        ├── lib.zig           # C ABI entrypoints (zakanto_*) & benchmark suite
-        ├── types.zig         # C-compatible Status, CpuFeatures, & Signals structs
-        ├── signals.zig       # SIMD vector probe, CPU feature flags, & entropy mix
-        └── crypto.zig        # Blake3 key derivation, CT verify, & word unmasking
+        ├── lib.zig               # C ABI entrypoints (zakanto_*) & benchmark suite
+        ├── types.zig               # C-compatible Status, CpuFeatures, ThreadCounts, & Signals structs
+        ├── signals.zig             # SIMD vector probe, CPU/AMX feature flags, core topology, & entropy mix
+        └── crypto.zig              # Blake3 key derivation, CT verify, & word unmasking
+
 ```
 
 ---
 
 ## Performance & Memory Budget
 
-* **Memory Footprint:** Zero heap allocations on the hot path. Uses 64-byte cache-aligned structures (`AlignedKey32`, `DOMAIN_PAD`) to prevent false sharing across worker threads, staying well below the **1 MB** budget.
+* **Memory Footprint:** Zero heap allocations on the hot path. Uses 64-byte cache-aligned structures (`AlignedKey32`, `DOMAIN_PAD`) and `std.Io.Threaded` file/directory probes in Zig 0.17.1, staying well below the **1 MB** budget.
 * **Measured Latency (`ReleaseFast` / `--release`):**
-* **Key Derivation (`deriveKey32`):** ~0.33 µs/op
-* **Runtime Unmasking (`unmaskWord`):** ~0.45 µs/op
-* **Multi-Threaded Rust + FFI Throughput (8 threads, 80,000 ops):** ~0.29 µs/op (comfortably under the 5–25 µs target ceiling)
+* **Key Derivation (`deriveKey32`):** ~0.21 µs/op (measured ~0.207–0.213 µs/op across 50k–200k iterations)
+* **Runtime Unmasking (`unmaskWord`):** ~0.28 µs/op (measured ~0.281–0.288 µs/op)
+* **Multi-Threaded Rust + FFI Throughput (8 threads, 80,000 ops):** ~0.20 µs/op (16.20 ms total, comfortably under the 5–25 µs target ceiling)
 
 
 
@@ -104,6 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Runtime unmasked value: 0x{runtime_magic:016x}");
     Ok(())
 }
+
 ```
 
 ### C / C++ FFI Integration
@@ -119,27 +128,30 @@ uint8_t derived_key[32];
 if (zakanto_collect_signals(first_run, now, -1, 0, seed, &signals) == ZAKANTO_OK) {
     zakanto_derive_key(&signals, salt, salt_len, machine_id, mid_len, derived_key, 32);
 }
+
 ```
 
 ---
 
-## Building & Testing
+## Building, Testing & Release Automation
 
 ### Prerequisites
 
-* **Rust** (Cargo & `bindgen` build dependencies)
-* **Zig 0.17.1** (`zig` available in `PATH`)
+* **Rust** (Cargo & `bindgen` build dependencies; optional `cargo-nextest` for local test runs)
+* **Zig 0.17.1** (`zig` available in `PATH`, matching `.minimum_zig_version = "0.17.1"` in `zig_core/build.zig.zon`)
 
 ### Build Release Library & CLI
 
 ```bash
 cargo build --release
+
 ```
 
 ### Run Rust + FFI Integration & Load Tests
 
 ```bash
 cargo nextest run --release --nocapture
+
 ```
 
 ### Run Zig Core Unit Benchmarks
@@ -147,7 +159,15 @@ cargo nextest run --release --nocapture
 ```bash
 cd zig_core
 zig build test -Doptimize=ReleaseFast --summary all
+
 ```
+
+### Release Workflow (`v0.2.0`+)
+
+`.github/workflows/release.yml` runs on `v*` tag pushes and manual `workflow_dispatch` across Linux (`x86_64`, `aarch64`), macOS (`aarch64`), and Windows (`x86_64`):
+
+* Executes `zig build test -Doptimize=ReleaseFast --summary all` and cross-target `zig build -Doptimize=ReleaseFast -Dtarget=...` in `zig_core`.
+* Compiles the release Rust crate and `zakanto-keygen` binary, runs `cargo test --release --target ...`, and executes a `zakanto-keygen --help` smoke check before staging `.tar.gz` / `.zip` archives and publishing the GitHub Release.
 
 ---
 

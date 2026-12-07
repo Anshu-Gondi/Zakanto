@@ -58,6 +58,12 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
+      - name: Run Zig core unit tests (ReleaseFast)
+        shell: bash
+        run: |
+          cd zig_core
+          zig build test -Doptimize=ReleaseFast --summary all
+
       - name: Build Zig core (ReleaseFast)
         shell: bash
         run: |
@@ -72,7 +78,19 @@ jobs:
       - name: Run Rust test suite (Release)
         shell: bash
         run: |
-          cargo test --release --target ${{ matrix.rust_target }} --lib
+          cargo test --release --target ${{ matrix.rust_target }}
+
+      - name: Smoke-test zakanto-keygen binary (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          "target/${{ matrix.rust_target }}/release/zakanto-keygen" --help
+
+      - name: Smoke-test zakanto-keygen binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" --help
 
       - name: Stage release bundle (Unix)
         if: runner.os != 'Windows'
@@ -120,11 +138,8 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: |
-            zakanto-linux-x86_64.tar.gz
-            zakanto-linux-aarch64.tar.gz
-            zakanto-macos-aarch64.tar.gz
-            zakanto-windows-x86_64.zip
-          if-no-files-found: ignore
+            ${{ matrix.artifact_name }}.${{ matrix.archive_ext }}
+          if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release

@@ -14,6 +14,37 @@ pub const CpuFeatures = struct {
     pub const neon: u64 = 1 << 3;
     pub const dotprod: u64 = 1 << 4;
     pub const aes_ni: u64 = 1 << 5;
+    pub const amx: u64 = 1 << 6;
+    pub const neon_fp16: u64 = 1 << 7;
+    pub const sha512: u64 = 1 << 8;
+};
+
+pub const ThreadCounts = extern struct {
+    logical_threads: u64,
+    dual_thread_cores: u64,
+    single_thread_cores: u64,
+
+    pub fn init(dual_thread_cores: u64, single_thread_cores: u64) ThreadCounts {
+        return .{
+            .logical_threads = (dual_thread_cores * 2) + single_thread_cores,
+            .dual_thread_cores = dual_thread_cores,
+            .single_thread_cores = single_thread_cores,
+        };
+    }
+
+    pub fn physicalCores(self: ThreadCounts) u64 {
+        return self.dual_thread_cores + self.single_thread_cores;
+    }
+
+    pub fn computedLogicalThreads(self: ThreadCounts) u64 {
+        return (self.dual_thread_cores * 2) + self.single_thread_cores;
+    }
+
+    pub fn pack64(self: ThreadCounts) u64 {
+        const dual_hi: u64 = @truncate(self.dual_thread_cores);
+        const single_lo: u64 = @truncate(self.single_thread_cores);
+        return (dual_hi << 32) | single_lo;
+    }
 };
 
 pub const Signals = extern struct {
@@ -34,6 +65,12 @@ comptime {
     }
     if (@sizeOf(Signals) % 8 != 0) {
         @compileError("Signals size is not 8-byte aligned");
+    }
+    if (@alignOf(ThreadCounts) < 8) {
+        @compileError("ThreadCounts alignment unexpectedly small");
+    }
+    if (@sizeOf(ThreadCounts) != 24) {
+        @compileError("ThreadCounts must be exactly 24 bytes");
     }
 }
 
@@ -66,11 +103,50 @@ test "types: CpuFeatures bitflags are distinct powers of two" {
     try std.testing.expectEqual(@as(u64, 8), CpuFeatures.neon);
     try std.testing.expectEqual(@as(u64, 16), CpuFeatures.dotprod);
     try std.testing.expectEqual(@as(u64, 32), CpuFeatures.aes_ni);
+    try std.testing.expectEqual(@as(u64, 64), CpuFeatures.amx);
+    try std.testing.expectEqual(@as(u64, 128), CpuFeatures.neon_fp16);
+    try std.testing.expectEqual(@as(u64, 256), CpuFeatures.sha512);
 
-    const combined = CpuFeatures.avx2 | CpuFeatures.aes_ni;
+    const all = CpuFeatures.sse42 |
+        CpuFeatures.avx2 |
+        CpuFeatures.avx512 |
+        CpuFeatures.neon |
+        CpuFeatures.dotprod |
+        CpuFeatures.aes_ni |
+        CpuFeatures.amx |
+        CpuFeatures.neon_fp16 |
+        CpuFeatures.sha512;
+    try std.testing.expectEqual(@as(u64, 9), @popCount(all));
+
+    const combined = CpuFeatures.avx2 | CpuFeatures.amx | CpuFeatures.neon_fp16 | CpuFeatures.sha512;
     try std.testing.expect((combined & CpuFeatures.avx2) != 0);
-    try std.testing.expect((combined & CpuFeatures.aes_ni) != 0);
+    try std.testing.expect((combined & CpuFeatures.amx) != 0);
+    try std.testing.expect((combined & CpuFeatures.neon_fp16) != 0);
+    try std.testing.expect((combined & CpuFeatures.sha512) != 0);
     try std.testing.expect((combined & CpuFeatures.neon) == 0);
+}
+
+test "types: ThreadCounts core accounting and pack64" {
+    const std = @import("std");
+
+    const zero_tc = std.mem.zeroes(ThreadCounts);
+    try std.testing.expectEqual(@as(u64, 0), zero_tc.logical_threads);
+    try std.testing.expectEqual(@as(u64, 0), zero_tc.dual_thread_cores);
+    try std.testing.expectEqual(@as(u64, 0), zero_tc.single_thread_cores);
+    try std.testing.expectEqual(@as(u64, 0), zero_tc.physicalCores());
+    try std.testing.expectEqual(@as(u64, 0), zero_tc.computedLogicalThreads());
+    try std.testing.expectEqual(@as(u64, 0), zero_tc.pack64());
+
+    // Example hybrid layout: 6 dual-thread cores (12 threads) + 4 single-thread cores (4 threads) = 16 logical threads
+    const tc = ThreadCounts.init(6, 4);
+    try std.testing.expectEqual(@as(u64, 16), tc.logical_threads);
+    try std.testing.expectEqual(@as(u64, 10), tc.physicalCores());
+    try std.testing.expectEqual(@as(u64, 16), tc.computedLogicalThreads());
+    try std.testing.expectEqual(@as(u64, (@as(u64, 6) << 32) | 4), tc.pack64());
+
+    // Distinct counts produce distinct packed 64-bit values
+    const swapped = ThreadCounts.init(4, 6);
+    try std.testing.expect(tc.pack64() != swapped.pack64());
 }
 
 test "types: Signals layout and zero-initialization" {
