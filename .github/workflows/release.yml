@@ -1,0 +1,151 @@
+name: Release Artifacts
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for manual dispatch, e.g. v0.2.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-artifacts:
+    name: Build (${{ matrix.os }} / ${{ matrix.zig_target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_name: zakanto-linux-x86_64
+            zig_target: x86_64-linux-gnu
+            rust_target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+          - os: ubuntu-24.04-arm
+            artifact_name: zakanto-linux-aarch64
+            zig_target: aarch64-linux-gnu
+            rust_target: aarch64-unknown-linux-gnu
+            archive_ext: tar.gz
+          - os: macos-latest
+            artifact_name: zakanto-macos-aarch64
+            zig_target: aarch64-macos
+            rust_target: aarch64-apple-darwin
+            archive_ext: tar.gz
+          - os: windows-latest
+            artifact_name: zakanto-windows-x86_64
+            zig_target: x86_64-windows-msvc
+            rust_target: x86_64-pc-windows-msvc
+            archive_ext: zip
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Zig 0.17.1
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Build Zig core (ReleaseFast)
+        shell: bash
+        run: |
+          cd zig_core
+          zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.zig_target }} --summary all
+
+      - name: Build Rust SDK and zakanto-keygen (Release)
+        shell: bash
+        run: |
+          cargo build --release --target ${{ matrix.rust_target }} --bin zakanto-keygen
+
+      - name: Run Rust test suite (Release)
+        shell: bash
+        run: |
+          cargo test --release --target ${{ matrix.rust_target }} --lib
+
+      - name: Stage release bundle (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          STAGE_DIR="stage/${{ matrix.artifact_name }}"
+          mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/lib" "$STAGE_DIR/include"
+
+          cp "target/${{ matrix.rust_target }}/release/zakanto-keygen" "$STAGE_DIR/bin/"
+          cp include/zakanto.h "$STAGE_DIR/include/"
+          cp LICENSE "$STAGE_DIR/LICENSE"
+
+          if [ -d zig_core/zig-out/lib ]; then
+            cp -r zig_core/zig-out/lib/* "$STAGE_DIR/lib/" || true
+          fi
+          if [ -d zig_core/zig-out/include ]; then
+            cp -r zig_core/zig-out/include/* "$STAGE_DIR/include/" || true
+          fi
+
+          cd stage
+          tar -czf "../${{ matrix.artifact_name }}.tar.gz" "${{ matrix.artifact_name }}"
+
+      - name: Stage release bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stageDir = "stage\${{ matrix.artifact_name }}"
+          New-Item -ItemType Directory -Force -Path "$stageDir\bin", "$stageDir\lib", "$stageDir\include" | Out-Null
+
+          Copy-Item "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" "$stageDir\bin\"
+          Copy-Item "include\zakanto.h" "$stageDir\include\"
+          Copy-Item "LICENSE" "$stageDir\LICENSE"
+
+          if (Test-Path "zig_core\zig-out\lib") {
+            Copy-Item "zig_core\zig-out\lib\*" "$stageDir\lib\" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path "zig_core\zig-out\include") {
+            Copy-Item "zig_core\zig-out\include\*" "$stageDir\include\" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+          Compress-Archive -Path "$stageDir" -DestinationPath "${{ matrix.artifact_name }}.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            zakanto-linux-x86_64.tar.gz
+            zakanto-linux-aarch64.tar.gz
+            zakanto-macos-aarch64.tar.gz
+            zakanto-windows-x86_64.zip
+          if-no-files-found: ignore
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-artifacts
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Collect archives into flat directory
+        run: |
+          mkdir -p dist
+          find release-assets -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} dist/ \;
+          ls -la dist
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: dist/*
+          generate_release_notes: true

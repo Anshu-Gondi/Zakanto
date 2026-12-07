@@ -11,6 +11,7 @@ pub enum ZakantoError {
     InvalidLicense,
     InvalidSignature,
     ExpiredLicense,
+    ClockRollback,
 }
 
 pub(crate) fn map_status(code: i32) -> Result<(), ZakantoError> {

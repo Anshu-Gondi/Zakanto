@@ -1,6 +1,6 @@
 use crate::error::ZakantoError;
 use crate::seal::derive_coded_key;
-use crate::seal::{seal_binary_once, verify_key, AlignedKey32};
+use crate::seal::{AlignedKey32, seal_binary_once, verify_key};
 use crate::signals::{collect_normalized_machine_id, collect_signals};
 use std::fs;
 use std::path::Path;

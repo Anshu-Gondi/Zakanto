@@ -1,4 +1,4 @@
-use crate::error::{map_status, ZakantoError};
+use crate::error::{ZakantoError, map_status};
 
 pub mod raw {
     #![allow(non_upper_case_globals)]

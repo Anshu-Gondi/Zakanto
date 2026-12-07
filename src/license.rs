@@ -1,7 +1,10 @@
 use crate::enrollment::enroll_or_verify_startup;
 use crate::error::ZakantoError;
-use crate::seal::{verify_key, AlignedKey32};
-use crate::signals::{collect_machine_id_hash64, collect_normalized_machine_id, collect_signals};
+use crate::seal::{AlignedKey32, verify_key};
+use crate::signals::{
+    check_clock_monotonicity_at, collect_machine_id_hash64, collect_normalized_machine_id,
+    collect_signals,
+};
 use ed25519_dalek::{Signature, VerifyingKey};
 use std::fs;
 use std::path::Path;
@@ -255,6 +258,8 @@ pub fn verify_licensed_startup_at(
         return Err(ZakantoError::InvalidLicense);
     }
 
+    check_clock_monotonicity_at(state_file, now_unix)?;
+
     let token_bytes = fs::read(license_file).map_err(|_| ZakantoError::IoError)?;
     let payload = verify_signed_license_at(&token_bytes, public_key_bytes, now_unix)?;
     let salt = build_license_salt(base_salt, &payload.license_id);
@@ -306,7 +311,7 @@ pub fn audit_local_binding_integrity(
         return Err(ZakantoError::IoError);
     }
     let state_bytes = fs::read(state_file).map_err(|_| ZakantoError::IoError)?;
-    if state_bytes.len() != 8 {
+    if state_bytes.len() != 8 && state_bytes.len() != 16 {
         return Err(ZakantoError::IoError);
     }
     let key_bytes = fs::read(key_file).map_err(|_| ZakantoError::IoError)?;
@@ -331,11 +336,14 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_dir(label: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("zakanto_lic_{label}_{nanos}"))
+        std::env::temp_dir().join(format!("zakanto_lic_{label}_{nanos}_{seq}"))
     }
 
     fn issue_test_token(
@@ -375,6 +383,8 @@ mod tests {
         let verifying_key = signing_key.verifying_key().to_bytes();
         let token = issue_test_token(&signing_key, *b"kinetib-lic-0001", 1_700_000_000, 0);
 
+        let now = current_unix_secs();
+
         // Activate on Machine 1
         let (p1, k1) = activate_or_shift_license_at(
             &a_state,
@@ -383,7 +393,7 @@ mod tests {
             &token,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_000,
+            now,
         )
         .unwrap();
         assert_eq!(p1.license_id, *b"kinetib-lic-0001");
@@ -402,7 +412,7 @@ mod tests {
             &token,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_100,
+            now + 100,
         )
         .unwrap();
         assert_eq!(p2.license_id, p1.license_id);
@@ -414,7 +424,7 @@ mod tests {
             &b_lic,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_200,
+            now + 200,
         )
         .unwrap();
         assert_eq!(action, RecoveryAction::Healthy);
@@ -442,6 +452,8 @@ mod tests {
         let verifying_key = signing_key.verifying_key().to_bytes();
         let token = issue_test_token(&signing_key, *b"kinetib-lic-0002", 1_700_000_000, 0);
 
+        let now = current_unix_secs();
+
         let (_payload, initial_key) = activate_or_shift_license_at(
             &state,
             &key_file,
@@ -449,7 +461,7 @@ mod tests {
             &token,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_000,
+            now,
         )
         .unwrap();
         assert_ne!(initial_key.0, [0u8; 32]);
@@ -467,7 +479,7 @@ mod tests {
             &lic_file,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_050,
+            now + 50,
         )
         .unwrap_err();
         assert_eq!(err, ZakantoError::KeyMismatch);
@@ -478,7 +490,7 @@ mod tests {
             &lic_file,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_060,
+            now + 60,
         )
         .unwrap();
         assert_ne!(recovered_key.0, corrupted_raw);
@@ -490,7 +502,7 @@ mod tests {
             &lic_file,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_070,
+            now + 70,
         )
         .unwrap();
         assert_eq!(action, RecoveryAction::Healthy);
@@ -508,7 +520,7 @@ mod tests {
             &lic_file,
             &verifying_key,
             b"kinetib.prod",
-            1_750_000_100,
+            now + 100,
         )
         .unwrap_err();
         assert_eq!(lic_err, ZakantoError::InvalidSignature);
@@ -725,5 +737,61 @@ mod tests {
         let audit_err =
             audit_local_binding_integrity(&state, &key_file, &active_key.0).unwrap_err();
         assert_eq!(audit_err, ZakantoError::KeyMismatch);
+    }
+
+    #[test]
+    fn detects_clock_rollback_on_licensed_startup() {
+        let dir = unique_dir("clock_rollback");
+        let state = dir.join("first_run.bin");
+        let key_file = dir.join("coded_key.bin");
+        let lic_file = dir.join("license.bin");
+
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let verifying_key = signing_key.verifying_key().to_bytes();
+        let token = issue_test_token(
+            &signing_key,
+            *b"kinetib-lic-0009",
+            1_700_000_000,
+            2_100_000_000,
+        );
+
+        let now = current_unix_secs();
+
+        let (_payload, _key) = activate_or_shift_license_at(
+            &state,
+            &key_file,
+            &lic_file,
+            &token,
+            &verifying_key,
+            b"kinetib.prod",
+            now,
+        )
+        .unwrap();
+
+        // Advance clock forward so last_seen_unix is at least now + 10_000
+        let (_p2, _k2, action) = verify_licensed_startup_at(
+            &state,
+            &key_file,
+            &lic_file,
+            &verifying_key,
+            b"kinetib.prod",
+            now + 10_000,
+        )
+        .unwrap();
+        assert_eq!(action, RecoveryAction::Healthy);
+
+        // Roll back well past CLOCK_ROLLBACK_TOLERANCE_SECS (60s)
+        let err = verify_licensed_startup_at(
+            &state,
+            &key_file,
+            &lic_file,
+            &verifying_key,
+            b"kinetib.prod",
+            now - 10_000,
+        )
+        .unwrap_err();
+        assert_eq!(err, ZakantoError::ClockRollback);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

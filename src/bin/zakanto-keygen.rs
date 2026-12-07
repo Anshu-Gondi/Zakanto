@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zakanto::license::{
-    verify_signed_license_at, LicensePayload, LICENSE_MAGIC, LICENSE_VERSION, PAYLOAD_LEN,
-    SIGNATURE_LEN, TOKEN_LEN,
+    LICENSE_MAGIC, LICENSE_VERSION, LicensePayload, PAYLOAD_LEN, SIGNATURE_LEN, TOKEN_LEN,
+    verify_signed_license_at,
 };
 
 fn now_unix_secs() -> u64 {
@@ -43,7 +43,10 @@ fn parse_license_id(raw: &str) -> Result<[u8; 16], String> {
 fn format_license_id(id: &[u8; 16]) -> String {
     let trimmed = id.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
     let slice = &id[..trimmed];
-    if slice.iter().all(|b| b.is_ascii_graphic() || *b == b'-' || *b == b'_') {
+    if slice
+        .iter()
+        .all(|b| b.is_ascii_graphic() || *b == b'-' || *b == b'_')
+    {
         String::from_utf8_lossy(slice).into_owned()
     } else {
         slice.iter().map(|b| format!("{b:02x}")).collect::<String>()
@@ -272,7 +275,10 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
     println!("  max_devices: {}", payload.max_devices);
     println!("  issued_unix: {}", payload.issued_unix);
     println!("  expires_unix: {}", payload.expires_unix);
-    println!("  payload_bytes: {PAYLOAD_LEN}, sig_bytes: {SIGNATURE_LEN}, total: {}", token.len());
+    println!(
+        "  payload_bytes: {PAYLOAD_LEN}, sig_bytes: {SIGNATURE_LEN}, total: {}",
+        token.len()
+    );
     Ok(())
 }
 
