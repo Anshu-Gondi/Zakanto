@@ -48,24 +48,101 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
+      - name: Install Ninja (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            sudo apt-get update && sudo apt-get install -y ninja-build cmake
+          else
+            brew install ninja cmake
+          fi
+
+      # -----------------------------------------------------------------------
+      # 1. Zig Native Core (zakanto-native)
+      # -----------------------------------------------------------------------
       - name: Run Zig core unit tests (ReleaseFast)
         shell: bash
+        working-directory: zakanto-native
         run: |
-          cd zig_core
           zig build test -Doptimize=ReleaseFast --summary all
 
-      - name: Build Zig core target (ReleaseFast)
+      - name: Build Zig core library & header (ReleaseFast, with encrypter)
         shell: bash
+        working-directory: zakanto-native
         run: |
-          cd zig_core
-          zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.zig_target }} --summary all
+          zig build -Doptimize=ReleaseFast -Denable-encrypter=true -Dtarget=${{ matrix.zig_target }} --summary all
 
-      - name: Build Rust crate and zakanto-keygen (Release)
+      # -----------------------------------------------------------------------
+      # 2. C Consumer + C99 / C11 / C23 ABI Compat Checks
+      # -----------------------------------------------------------------------
+      - name: Configure & build C consumer + C99/C11/C23 checks (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: zakanto-native/consumers/c
+        run: |
+          cmake -B build -G Ninja \
+            -DZAKANTO_BUILD_ZIG_LIB=OFF \
+            -DZAKANTO_ENABLE_ENCRYPTER=ON \
+            -DZAKANTO_CHECK_C99=ON \
+            -DZAKANTO_CHECK_C11=ON \
+            -DZAKANTO_CHECK_C23=ON \
+            -DZAKANTO_STRICT_WARNINGS=ON
+          cmake --build build
+
+      - name: Configure & build C consumer + C99/C11/C23 checks (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: zakanto-native/consumers/c
+        run: |
+          cmake -B build `
+            -DZAKANTO_BUILD_ZIG_LIB=OFF `
+            -DZAKANTO_ENABLE_ENCRYPTER=ON `
+            -DZAKANTO_CHECK_C11=ON `
+            -DZAKANTO_STRICT_WARNINGS=ON
+          cmake --build build --config Release
+
+      # -----------------------------------------------------------------------
+      # 3. C++23 Consumer
+      # -----------------------------------------------------------------------
+      - name: Configure & build C++23 consumer (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: zakanto-native/consumers/cpp23
+        run: |
+          cmake -B build -G Ninja \
+            -DZAKANTO_BUILD_ZIG_LIB=OFF \
+            -DZAKANTO_ENABLE_ENCRYPTER=ON
+          cmake --build build
+
+      - name: Configure & build C++23 consumer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: zakanto-native/consumers/cpp23
+        run: |
+          cmake -B build `
+            -DZAKANTO_BUILD_ZIG_LIB=OFF `
+            -DZAKANTO_ENABLE_ENCRYPTER=ON
+          cmake --build build --config Release
+
+      # -----------------------------------------------------------------------
+      # 4. Rust Consumer (zakanto-native/consumers/rust)
+      # -----------------------------------------------------------------------
+      - name: Build Rust consumer (Release)
+        shell: bash
+        working-directory: zakanto-native/consumers/rust
+        run: |
+          cargo build --release
+
+      # -----------------------------------------------------------------------
+      # 5. Legacy / Root Rust Crate & zakanto-keygen
+      # -----------------------------------------------------------------------
+      - name: Build root Rust crate and zakanto-keygen (Release)
         shell: bash
         run: |
           cargo build --release --target ${{ matrix.rust_target }} --bin zakanto-keygen
 
-      - name: Run Rust test suite (Release)
+      - name: Run root Rust test suite (Release)
         shell: bash
         run: |
           cargo test --release --target ${{ matrix.rust_target }}

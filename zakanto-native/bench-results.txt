@@ -1,0 +1,12 @@
+  zakanto_derive_key               n= 100000  p50=      159 ns  p90=      183 ns  p99=      215 ns  p99.9=      336 ns  max=    56368 ns
+  zakanto_verify_key_ct            n=1000000  p50=       26 ns  p90=       26 ns  p99=       27 ns  p99.9=       30 ns  max=   114150 ns
+  zakanto_unmask_word              n= 100000  p50=      306 ns  p90=      317 ns  p99=      331 ns  p99.9=      505 ns  max=   443610 ns
+  zakanto_verify_kzlc(valid)       n=   1000  p50=    87735 ns  p90=    92685 ns  p99=   150256 ns  p99.9=   197196 ns  max=   214679 ns
+  zakanto_verify_kzlc(bad-magic)   n= 100000  p50=       28 ns  p90=       30 ns  p99=       31 ns  p99.9=       43 ns  max=    11533 ns
+  zakanto_seal_binary_once(first)  n=      1  p50=      419 ns  p90=      419 ns  p99=      419 ns  p99.9=      419 ns  max=      419 ns
+  zakanto_seal_binary_once(repeat) n= 100000  p50=       20 ns  p90=       21 ns  p99=       22 ns  p99.9=       23 ns  max=    10295 ns
+  zakanto_unmask_sealed_word       n= 100000  p50=      301 ns  p90=      320 ns  p99=      366 ns  p99.9=      384 ns  max=    39832 ns
+  zakanto_seal_kzsr                n=   1000  p50=   121870 ns  p90=   132434 ns  p99=   189417 ns  p99.9=   269207 ns  max=   406564 ns
+  zakanto_unseal_kzsr              n=   1000  p50=    60841 ns  p90=    65008 ns  p99=    88903 ns  p99.9=   171634 ns  max=   177890 ns
+  zakanto_seal_kzsp                n=      5  p50= 51456967 ns  p90= 66559319 ns  p99= 66559319 ns  p99.9= 66559319 ns  max= 83899671 ns
+  zakanto_unseal_kzsp              n=      5  p50= 56984885 ns  p90= 65078051 ns  p99= 65078051 ns  p99.9= 65078051 ns  max= 65980428 ns

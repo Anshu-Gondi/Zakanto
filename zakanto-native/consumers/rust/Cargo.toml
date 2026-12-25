@@ -1,0 +1,22 @@
+[package]
+name = "zakanto-rust-consumer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[[bin]]
+name = "zakanto-rust-consumer"
+path = "src/main.rs"
+
+[dependencies]
+# No runtime dependencies — the consumer is a thin FFI wrapper.
+
+[build-dependencies]
+bindgen = "0.71"          # generates Rust declarations from include/zakanto.h
+# No `cc` — the Zig library is built by `zig build`, not by the C compiler.
+# No `cmake` — the Zig build system drives the core, not CMake.
+
+[features]
+default = []
+encrypter = []

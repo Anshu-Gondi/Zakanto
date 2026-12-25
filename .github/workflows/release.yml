@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (for manual dispatch, e.g. v0.2.0)"
+        description: "Release tag (for manual dispatch, e.g. v0.3.0)"
         required: false
         type: string
 
@@ -22,22 +22,22 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact_name: zakanto-linux-x86_64
+            platform: linux-x86_64
             zig_target: x86_64-linux-gnu
             rust_target: x86_64-unknown-linux-gnu
             archive_ext: tar.gz
           - os: ubuntu-24.04-arm
-            artifact_name: zakanto-linux-aarch64
+            platform: linux-aarch64
             zig_target: aarch64-linux-gnu
             rust_target: aarch64-unknown-linux-gnu
             archive_ext: tar.gz
           - os: macos-latest
-            artifact_name: zakanto-macos-aarch64
+            platform: macos-aarch64
             zig_target: aarch64-macos
             rust_target: aarch64-apple-darwin
             archive_ext: tar.gz
           - os: windows-latest
-            artifact_name: zakanto-windows-x86_64
+            platform: windows-x86_64
             zig_target: x86_64-windows-msvc
             rust_target: x86_64-pc-windows-msvc
             archive_ext: zip
@@ -60,15 +60,15 @@ jobs:
 
       - name: Run Zig core unit tests (ReleaseFast)
         shell: bash
+        working-directory: zakanto-native
         run: |
-          cd zig_core
           zig build test -Doptimize=ReleaseFast --summary all
 
-      - name: Build Zig core (ReleaseFast)
+      - name: Build Zig core (ReleaseFast, with encrypter)
         shell: bash
+        working-directory: zakanto-native
         run: |
-          cd zig_core
-          zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.zig_target }} --summary all
+          zig build -Doptimize=ReleaseFast -Denable-encrypter=true -Dtarget=${{ matrix.zig_target }} --summary all
 
       - name: Build Rust SDK and zakanto-keygen (Release)
         shell: bash
@@ -92,53 +92,157 @@ jobs:
         run: |
           & "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" --help
 
-      - name: Stage release bundle (Unix)
+      - name: Stage split & combined release bundles (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          STAGE_DIR="stage/${{ matrix.artifact_name }}"
-          mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/lib" "$STAGE_DIR/include"
+          set -euo pipefail
+          P="${{ matrix.platform }}"
+          EXT="${{ matrix.archive_ext }}"
+          mkdir -p stage dist
 
-          cp "target/${{ matrix.rust_target }}/release/zakanto-keygen" "$STAGE_DIR/bin/"
-          cp include/zakanto.h "$STAGE_DIR/include/"
-          cp LICENSE "$STAGE_DIR/LICENSE"
+          copy_licenses() {
+            local dst="$1"
+            cp LICENSE COMMERCIAL-LICENSE.md LICENSING.md "$dst/" 2>/dev/null || true
+            cp zakanto-native/LICENSE "$dst/LICENSE-ZAKANTO-NATIVE" 2>/dev/null || true
+          }
 
-          if [ -d zig_core/zig-out/lib ]; then
-            cp -r zig_core/zig-out/lib/* "$STAGE_DIR/lib/" || true
-          fi
-          if [ -d zig_core/zig-out/include ]; then
-            cp -r zig_core/zig-out/include/* "$STAGE_DIR/include/" || true
-          fi
+          copy_core_artifacts() {
+            local dst="$1"
+            mkdir -p "$dst/include" "$dst/lib"
+            cp zakanto-native/include/zakanto.h "$dst/include/"
+            if [ -d zakanto-native/zig-out/include ]; then
+              cp -r zakanto-native/zig-out/include/* "$dst/include/" || true
+            fi
+            if [ -d zakanto-native/zig-out/lib ]; then
+              cp -r zakanto-native/zig-out/lib/* "$dst/lib/" || true
+            fi
+            if [ -d zakanto-native/zig-out/bin ]; then
+              mkdir -p "$dst/bin"
+              cp -r zakanto-native/zig-out/bin/* "$dst/bin/" || true
+            fi
+          }
 
-          cd stage
-          tar -czf "../${{ matrix.artifact_name }}.tar.gz" "${{ matrix.artifact_name }}"
+          # 1. Zig-only (core build files + headers + libs, no consumer wrappers)
+          ZIG_DIR="stage/zakanto-zig-${P}"
+          mkdir -p "$ZIG_DIR/src"
+          copy_licenses "$ZIG_DIR"
+          copy_core_artifacts "$ZIG_DIR"
+          cp zakanto-native/build.zig zakanto-native/build.zig.zon "$ZIG_DIR/"
+          cp -r zakanto-native/src/* "$ZIG_DIR/src/"
+          tar -czf "dist/zakanto-zig-${P}.${EXT}" -C stage "zakanto-zig-${P}"
 
-      - name: Stage release bundle (Windows)
+          # 2. C-only consumer bundle
+          C_DIR="stage/zakanto-c-${P}"
+          mkdir -p "$C_DIR/consumer"
+          copy_licenses "$C_DIR"
+          copy_core_artifacts "$C_DIR"
+          cp -r zakanto-native/consumers/c/* "$C_DIR/consumer/"
+          tar -czf "dist/zakanto-c-${P}.${EXT}" -C stage "zakanto-c-${P}"
+
+          # 3. C++23-only consumer bundle
+          CPP_DIR="stage/zakanto-cpp23-${P}"
+          mkdir -p "$CPP_DIR/consumer"
+          copy_licenses "$CPP_DIR"
+          copy_core_artifacts "$CPP_DIR"
+          cp -r zakanto-native/consumers/cpp23/* "$CPP_DIR/consumer/"
+          tar -czf "dist/zakanto-cpp23-${P}.${EXT}" -C stage "zakanto-cpp23-${P}"
+
+          # 4. Rust-only consumer bundle
+          RS_DIR="stage/zakanto-rust-${P}"
+          mkdir -p "$RS_DIR/consumer"
+          copy_licenses "$RS_DIR"
+          copy_core_artifacts "$RS_DIR"
+          cp -r zakanto-native/consumers/rust/* "$RS_DIR/consumer/"
+          tar -czf "dist/zakanto-rust-${P}.${EXT}" -C stage "zakanto-rust-${P}"
+
+          # 5. Combined bundle (all consumers + zakanto-keygen)
+          ALL_DIR="stage/zakanto-all-${P}"
+          mkdir -p "$ALL_DIR/bin" "$ALL_DIR/consumers"
+          copy_licenses "$ALL_DIR"
+          copy_core_artifacts "$ALL_DIR"
+          cp "target/${{ matrix.rust_target }}/release/zakanto-keygen" "$ALL_DIR/bin/"
+          cp -r zakanto-native/consumers/c "$ALL_DIR/consumers/c"
+          cp -r zakanto-native/consumers/cpp23 "$ALL_DIR/consumers/cpp23"
+          cp -r zakanto-native/consumers/rust "$ALL_DIR/consumers/rust"
+          tar -czf "dist/zakanto-all-${P}.${EXT}" -C stage "zakanto-all-${P}"
+
+      - name: Stage split & combined release bundles (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $stageDir = "stage\${{ matrix.artifact_name }}"
-          New-Item -ItemType Directory -Force -Path "$stageDir\bin", "$stageDir\lib", "$stageDir\include" | Out-Null
+          $ErrorActionPreference = "Stop"
+          $p = "${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force -Path "stage", "dist" | Out-Null
 
-          Copy-Item "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" "$stageDir\bin\"
-          Copy-Item "include\zakanto.h" "$stageDir\include\"
-          Copy-Item "LICENSE" "$stageDir\LICENSE"
-
-          if (Test-Path "zig_core\zig-out\lib") {
-            Copy-Item "zig_core\zig-out\lib\*" "$stageDir\lib\" -Recurse -Force -ErrorAction SilentlyContinue
+          function Copy-Licenses([string]$dst) {
+            foreach ($f in @("LICENSE", "COMMERCIAL-LICENSE.md", "LICENSING.md")) {
+              if (Test-Path $f) { Copy-Item $f "$dst\" -Force }
+            }
+            if (Test-Path "zakanto-native\LICENSE") {
+              Copy-Item "zakanto-native\LICENSE" "$dst\LICENSE-ZAKANTO-NATIVE" -Force
+            }
           }
-          if (Test-Path "zig_core\zig-out\include") {
-            Copy-Item "zig_core\zig-out\include\*" "$stageDir\include\" -Recurse -Force -ErrorAction SilentlyContinue
+
+          function Copy-Core([string]$dst) {
+            New-Item -ItemType Directory -Force -Path "$dst\include", "$dst\lib" | Out-Null
+            Copy-Item "zakanto-native\include\zakanto.h" "$dst\include\" -Force
+            if (Test-Path "zakanto-native\zig-out\include") {
+              Copy-Item "zakanto-native\zig-out\include\*" "$dst\include\" -Recurse -Force
+            }
+            if (Test-Path "zakanto-native\zig-out\lib") {
+              Copy-Item "zakanto-native\zig-out\lib\*" "$dst\lib\" -Recurse -Force
+            }
+            if (Test-Path "zakanto-native\zig-out\bin") {
+              New-Item -ItemType Directory -Force -Path "$dst\bin" | Out-Null
+              Copy-Item "zakanto-native\zig-out\bin\*" "$dst\bin\" -Recurse -Force
+            }
           }
 
-          Compress-Archive -Path "$stageDir" -DestinationPath "${{ matrix.artifact_name }}.zip" -Force
+          # 1. Zig-only
+          $zigDir = "stage\zakanto-zig-$p"
+          New-Item -ItemType Directory -Force -Path "$zigDir\src" | Out-Null
+          Copy-Licenses $zigDir; Copy-Core $zigDir
+          Copy-Item "zakanto-native\build.zig", "zakanto-native\build.zig.zon" "$zigDir\" -Force
+          Copy-Item "zakanto-native\src\*" "$zigDir\src\" -Recurse -Force
+          Compress-Archive -Path $zigDir -DestinationPath "dist\zakanto-zig-$p.zip" -Force
 
-      - name: Upload artifact
+          # 2. C-only
+          $cDir = "stage\zakanto-c-$p"
+          New-Item -ItemType Directory -Force -Path "$cDir\consumer" | Out-Null
+          Copy-Licenses $cDir; Copy-Core $cDir
+          Copy-Item "zakanto-native\consumers\c\*" "$cDir\consumer\" -Recurse -Force
+          Compress-Archive -Path $cDir -DestinationPath "dist\zakanto-c-$p.zip" -Force
+
+          # 3. C++23-only
+          $cppDir = "stage\zakanto-cpp23-$p"
+          New-Item -ItemType Directory -Force -Path "$cppDir\consumer" | Out-Null
+          Copy-Licenses $cppDir; Copy-Core $cppDir
+          Copy-Item "zakanto-native\consumers\cpp23\*" "$cppDir\consumer\" -Recurse -Force
+          Compress-Archive -Path $cppDir -DestinationPath "dist\zakanto-cpp23-$p.zip" -Force
+
+          # 4. Rust-only
+          $rsDir = "stage\zakanto-rust-$p"
+          New-Item -ItemType Directory -Force -Path "$rsDir\consumer" | Out-Null
+          Copy-Licenses $rsDir; Copy-Core $rsDir
+          Copy-Item "zakanto-native\consumers\rust\*" "$rsDir\consumer\" -Recurse -Force
+          Compress-Archive -Path $rsDir -DestinationPath "dist\zakanto-rust-$p.zip" -Force
+
+          # 5. Combined
+          $allDir = "stage\zakanto-all-$p"
+          New-Item -ItemType Directory -Force -Path "$allDir\bin", "$allDir\consumers" | Out-Null
+          Copy-Licenses $allDir; Copy-Core $allDir
+          Copy-Item "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" "$allDir\bin\" -Force
+          Copy-Item "zakanto-native\consumers\c" "$allDir\consumers\c" -Recurse -Force
+          Copy-Item "zakanto-native\consumers\cpp23" "$allDir\consumers\cpp23" -Recurse -Force
+          Copy-Item "zakanto-native\consumers\rust" "$allDir\consumers\rust" -Recurse -Force
+          Compress-Archive -Path $allDir -DestinationPath "dist\zakanto-all-$p.zip" -Force
+
+      - name: Upload release bundles
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: |
-            ${{ matrix.artifact_name }}.${{ matrix.archive_ext }}
+          name: zakanto-bundles-${{ matrix.platform }}
+          path: dist/*
           if-no-files-found: error
 
   publish-release:
@@ -152,10 +256,11 @@ jobs:
         with:
           path: release-assets
 
-      - name: Collect archives into flat directory
+      - name: Collect archives and generate SHA256SUMS
         run: |
           mkdir -p dist
           find release-assets -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} dist/ \;
+          (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -la dist
 
       - name: Create or update GitHub Release
