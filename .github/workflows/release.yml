@@ -53,7 +53,7 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (for consumers/rust)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
@@ -64,33 +64,38 @@ jobs:
         run: |
           zig build test -Doptimize=ReleaseFast --summary all
 
-      - name: Build Zig core (ReleaseFast, with encrypter)
+      - name: Build Zig core & CLI (ReleaseFast, with encrypter)
         shell: bash
         working-directory: zakanto-native
         run: |
           zig build -Doptimize=ReleaseFast -Denable-encrypter=true -Dtarget=${{ matrix.zig_target }} --summary all
 
-      - name: Build Rust SDK and zakanto-keygen (Release)
-        shell: bash
-        run: |
-          cargo build --release --target ${{ matrix.rust_target }} --bin zakanto-keygen
-
-      - name: Run Rust test suite (Release)
-        shell: bash
-        run: |
-          cargo test --release --target ${{ matrix.rust_target }}
-
-      - name: Smoke-test zakanto-keygen binary (Unix)
+      - name: Verify encrypter symbols in static library (Unix)
         if: runner.os != 'Windows'
         shell: bash
+        working-directory: zakanto-native
         run: |
-          "target/${{ matrix.rust_target }}/release/zakanto-keygen" --help
+          nm -g zig-out/lib/libzakanto.a | grep -E 'zakanto_(generate_x25519|seal_kzsr|unseal_kzsr|seal_kzsp|unseal_kzsp)'
 
-      - name: Smoke-test zakanto-keygen binary (Windows)
+      - name: Smoke-test zakanto-native CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: zakanto-native
+        run: |
+          ./zig-out/bin/zakanto-native --help
+
+      - name: Smoke-test zakanto-native CLI (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        working-directory: zakanto-native
         run: |
-          & "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" --help
+          .\zig-out\bin\zakanto-native.exe --help
+
+      - name: Build Rust consumer (Release, with encrypter feature)
+        shell: bash
+        working-directory: zakanto-native/consumers/rust
+        run: |
+          cargo build --release --target ${{ matrix.rust_target }} --features encrypter
 
       - name: Stage split & combined release bundles (Unix)
         if: runner.os != 'Windows'
@@ -123,7 +128,7 @@ jobs:
             fi
           }
 
-          # 1. Zig-only (core build files + headers + libs, no consumer wrappers)
+          # 1. Zig-only (core build files + headers + libs + CLI, no consumer wrappers)
           ZIG_DIR="stage/zakanto-zig-${P}"
           mkdir -p "$ZIG_DIR/src"
           copy_licenses "$ZIG_DIR"
@@ -156,12 +161,12 @@ jobs:
           cp -r zakanto-native/consumers/rust/* "$RS_DIR/consumer/"
           tar -czf "dist/zakanto-rust-${P}.${EXT}" -C stage "zakanto-rust-${P}"
 
-          # 5. Combined bundle (all consumers + zakanto-keygen)
+          # 5. Combined bundle (all consumers + zakanto-native CLI)
           ALL_DIR="stage/zakanto-all-${P}"
           mkdir -p "$ALL_DIR/bin" "$ALL_DIR/consumers"
           copy_licenses "$ALL_DIR"
           copy_core_artifacts "$ALL_DIR"
-          cp "target/${{ matrix.rust_target }}/release/zakanto-keygen" "$ALL_DIR/bin/"
+          cp zakanto-native/zig-out/bin/zakanto-native "$ALL_DIR/bin/"
           cp -r zakanto-native/consumers/c "$ALL_DIR/consumers/c"
           cp -r zakanto-native/consumers/cpp23 "$ALL_DIR/consumers/cpp23"
           cp -r zakanto-native/consumers/rust "$ALL_DIR/consumers/rust"
@@ -232,7 +237,7 @@ jobs:
           $allDir = "stage\zakanto-all-$p"
           New-Item -ItemType Directory -Force -Path "$allDir\bin", "$allDir\consumers" | Out-Null
           Copy-Licenses $allDir; Copy-Core $allDir
-          Copy-Item "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" "$allDir\bin\" -Force
+          Copy-Item "zakanto-native\zig-out\bin\zakanto-native.exe" "$allDir\bin\" -Force
           Copy-Item "zakanto-native\consumers\c" "$allDir\consumers\c" -Recurse -Force
           Copy-Item "zakanto-native\consumers\cpp23" "$allDir\consumers\cpp23" -Recurse -Force
           Copy-Item "zakanto-native\consumers\rust" "$allDir\consumers\rust" -Recurse -Force
@@ -260,7 +265,7 @@ jobs:
         run: |
           mkdir -p dist
           find release-assets -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} dist/ \;
-          (cd dist && sha256sum * > SHA256SUMS.txt)
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS.txt)
           ls -la dist
 
       - name: Create or update GitHub Release
