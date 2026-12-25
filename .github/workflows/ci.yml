@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   test-matrix:
-    name: Test (${{ matrix.os }} / ${{ matrix.rust_target }})
+    name: Test (${{ matrix.os }} / ${{ matrix.zig_target }})
     strategy:
       fail-fast: false
       matrix:
@@ -43,12 +43,12 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (for consumers/rust)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
 
-      - name: Install Ninja (Linux/macOS)
+      - name: Install Ninja & CMake (Linux/macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -73,6 +73,20 @@ jobs:
         run: |
           zig build -Doptimize=ReleaseFast -Denable-encrypter=true -Dtarget=${{ matrix.zig_target }} --summary all
 
+      - name: Smoke-test zakanto-native CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: zakanto-native
+        run: |
+          ./zig-out/bin/zakanto-native --help
+
+      - name: Smoke-test zakanto-native CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: zakanto-native
+        run: |
+          .\zig-out\bin\zakanto-native.exe --help
+
       # -----------------------------------------------------------------------
       # 2. C Consumer + C99 / C11 / C23 ABI Compat Checks
       # -----------------------------------------------------------------------
@@ -90,7 +104,7 @@ jobs:
             -DZAKANTO_STRICT_WARNINGS=ON
           cmake --build build
 
-      - name: Configure & build C consumer + C99/C11/C23 checks (Windows)
+      - name: Configure & build C consumer + C11 check (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         working-directory: zakanto-native/consumers/c
@@ -132,29 +146,4 @@ jobs:
         shell: bash
         working-directory: zakanto-native/consumers/rust
         run: |
-          cargo build --release
-
-      # -----------------------------------------------------------------------
-      # 5. Legacy / Root Rust Crate & zakanto-keygen
-      # -----------------------------------------------------------------------
-      - name: Build root Rust crate and zakanto-keygen (Release)
-        shell: bash
-        run: |
-          cargo build --release --target ${{ matrix.rust_target }} --bin zakanto-keygen
-
-      - name: Run root Rust test suite (Release)
-        shell: bash
-        run: |
-          cargo test --release --target ${{ matrix.rust_target }}
-
-      - name: Smoke-test zakanto-keygen binary (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          "target/${{ matrix.rust_target }}/release/zakanto-keygen" --help
-
-      - name: Smoke-test zakanto-keygen binary (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          & "target\${{ matrix.rust_target }}\release\zakanto-keygen.exe" --help
+          cargo build --release --target ${{ matrix.rust_target }}
