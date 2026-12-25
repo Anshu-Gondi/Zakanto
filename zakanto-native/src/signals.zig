@@ -403,7 +403,7 @@ fn runCapture(
     alloc: std.mem.Allocator,
     argv: []const []const u8,
 ) ![]u8 {
-    const result = std.process.run(io, alloc, .{
+    const result = std.process.run(alloc, io, .{
         .argv = argv,
         .stdout_limit = .limited(4096),
         .stderr_limit = .limited(1024),
