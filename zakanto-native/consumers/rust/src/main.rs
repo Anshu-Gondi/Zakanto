@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial
 //! Zakanto — local-first licensing, cryptographic token verification,
 //! and hardware-binding SDK.
 //!
@@ -35,7 +36,7 @@
 
 mod bench;
 
-mod ffi {
+pub mod ffi {
     #![allow(non_camel_case_types)]
     #![allow(non_snake_case)]
     #![allow(dead_code)]
@@ -566,4 +567,88 @@ fn main() {
     }
 
     println!("[OK] zakanto_rust_consumer ABI smoke checks passed");
+}
+
+#[cfg(test)]
+mod memory_checks {
+    use super::*;
+    use std::ffi::CString;
+    use std::mem::{align_of, size_of};
+
+    #[test]
+    fn miri_ffi_types_and_status_codes() {
+        assert!(size_of::<ZakantoSignals>() > 0);
+        assert!(size_of::<ZakantoLicenseResult>() > 0);
+        assert_eq!(align_of::<[u8; 32]>(), 1);
+        assert_ne!(ZAKANTO_OK, ZAKANTO_INVALID_LICENSE);
+        assert_ne!(ZAKANTO_MISMATCH, ZAKANTO_IO_ERROR);
+
+        let res = ZakantoLicenseResult::default();
+        assert_eq!(res.tier, 0);
+        assert_eq!(res.max_devices, 0);
+    }
+
+    #[test]
+    fn miri_cstring_and_slice_provenance() {
+        let dir = CString::new("/tmp/zakanto_miri_state").expect("no interior NUL");
+        let ptr = dir.as_ptr();
+        assert!(!ptr.is_null());
+
+        let salt = "kinetib.prod";
+        let key_buf = [0u8; 32];
+        let token_buf = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(salt.as_ptr().align_offset(1), 0);
+        assert_eq!(key_buf.len(), 32);
+        assert_eq!(token_buf.len(), 8);
+        drop(dir);
+    }
+
+    #[test]
+    #[cfg(not(miri))]
+    fn native_ffi_signals_and_kdf_roundtrip() {
+        let mut sig = ZakantoSignals::default();
+        let rc = unsafe {
+            zakanto_collect_signals(
+                1700000000,
+                1750000000,
+                0x1122334455667788,
+                90,
+                1,
+                0x4242,
+                &mut sig,
+            )
+        };
+        assert_eq!(rc, ZAKANTO_OK);
+
+        let salt = "kinetib.prod";
+        let mut key_a = [0u8; 32];
+        let mut key_b = [0u8; 32];
+        let rc_a = unsafe {
+            zakanto_derive_key(
+                &sig,
+                salt.as_ptr(),
+                salt.len(),
+                std::ptr::null(),
+                0,
+                key_a.as_mut_ptr(),
+                key_a.len(),
+            )
+        };
+        let rc_b = unsafe {
+            zakanto_derive_key(
+                &sig,
+                salt.as_ptr(),
+                salt.len(),
+                std::ptr::null(),
+                0,
+                key_b.as_mut_ptr(),
+                key_b.len(),
+            )
+        };
+        assert_eq!(rc_a, ZAKANTO_OK);
+        assert_eq!(rc_b, ZAKANTO_OK);
+
+        let match_rc = unsafe { zakanto_verify_key_ct(key_a.as_ptr(), key_b.as_ptr(), 32) };
+        assert_eq!(match_rc, ZAKANTO_OK);
+    }
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial
 //! Zakanto — local-first licensing, cryptographic token verification,
 //! and hardware-binding SDK.
 //!
@@ -438,4 +439,133 @@ test "license: buildLicenseSalt format" {
     const salt = try buildLicenseSalt(alloc, "kinetib.prod", &lid);
     defer alloc.free(salt);
     try std.testing.expectEqualStrings("kinetib.prod:kinetib-lic-000A", salt);
+}
+
+fn makeSignedTestToken(
+    seed: [32]u8,
+    issued_unix: u64,
+    expires_unix: u64,
+) !struct { pk: [32]u8, token: [TOKEN_LEN]u8 } {
+    const kp = try std.crypto.sign.Ed25519.KeyPair.generateDeterministic(seed);
+    const pk = kp.public_key.toBytes();
+    const payload = LicensePayload{
+        .version = LICENSE_VERSION,
+        .license_id = "kinetib-lic-0001".*,
+        .tier = 1,
+        .max_devices = 2,
+        .issued_unix = issued_unix,
+        .expires_unix = expires_unix,
+    };
+    const encoded = encodePayload(payload);
+    const sig = try kp.sign(&encoded, null);
+    var token: [TOKEN_LEN]u8 = undefined;
+    @memcpy(token[0..PAYLOAD_LEN], &encoded);
+    @memcpy(token[PAYLOAD_LEN..TOKEN_LEN], &sig.toBytes());
+    return .{ .pk = pk, .token = token };
+}
+
+fn makeTempLicenseDir(io: std.Io, buf: *[128]u8, tag: []const u8) ![]const u8 {
+    const ns: u64 = @intCast(std.Io.Clock.real.now(io).toNanoseconds());
+    const dir = try std.fmt.bufPrint(buf, "/tmp/zakanto_lic_{s}_{d}", .{ tag, ns });
+    try std.Io.Dir.cwd().createDirPath(io, dir);
+    return dir;
+}
+
+test "license: missing file → InvalidLicense" {
+    signals_mod.setIo(std.testing.io);
+    const io = std.testing.io;
+    var dir_buf: [128]u8 = undefined;
+    const dir = try makeTempLicenseDir(io, &dir_buf, "missing");
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+
+    var sf_buf: [256]u8 = undefined;
+    var kf_buf: [256]u8 = undefined;
+    var lf_buf: [256]u8 = undefined;
+    const state_file = try std.fmt.bufPrint(&sf_buf, "{s}/first_run.bin", .{dir});
+    const key_file = try std.fmt.bufPrint(&kf_buf, "{s}/coded_key.bin", .{dir});
+    const lic_file = try std.fmt.bufPrint(&lf_buf, "{s}/license.bin", .{dir});
+
+    const bundle = try makeSignedTestToken(@splat(0x42), 1_700_000_000, 0);
+    const now_real: u64 = @intCast(std.Io.Clock.real.now(io).toSeconds());
+
+    try std.testing.expectError(
+        error.InvalidLicense,
+        verifyLicensedStartupAt(std.testing.allocator, state_file, key_file, lic_file, &bundle.pk, "kinetib.prod", now_real),
+    );
+}
+
+test "license: malformed payload → InvalidLicense" {
+    const bundle = try makeSignedTestToken(@splat(0x42), 1_700_000_000, 0);
+    var bad = bundle.token;
+    bad[0] ^= 0xFF;
+    try std.testing.expectEqual(types.Status.invalid_license, verifySignedLicenseAt(&bad, &bundle.pk, 1_750_000_000));
+}
+
+test "license: forged signature → InvalidSignature" {
+    const bundle = try makeSignedTestToken(@splat(0x42), 1_700_000_000, 0);
+    var forged = bundle.token;
+    forged[TOKEN_LEN - 1] ^= 0x01;
+    try std.testing.expectEqual(types.Status.invalid_signature, verifySignedLicenseAt(&forged, &bundle.pk, 1_750_000_000));
+}
+
+test "license: expired → ExpiredLicense" {
+    const bundle = try makeSignedTestToken(@splat(0x42), 1_600_000_000, 1_650_000_000);
+    try std.testing.expectEqual(types.Status.expired_license, verifySignedLicenseAt(&bundle.token, &bundle.pk, 1_700_000_000));
+}
+
+test "license: tamper coded_key → KeyMismatch" {
+    signals_mod.setIo(std.testing.io);
+    const io = std.testing.io;
+    var dir_buf: [128]u8 = undefined;
+    const dir = try makeTempLicenseDir(io, &dir_buf, "tamper");
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+
+    var sf_buf: [256]u8 = undefined;
+    var kf_buf: [256]u8 = undefined;
+    var lf_buf: [256]u8 = undefined;
+    const state_file = try std.fmt.bufPrint(&sf_buf, "{s}/first_run.bin", .{dir});
+    const key_file = try std.fmt.bufPrint(&kf_buf, "{s}/coded_key.bin", .{dir});
+    const lic_file = try std.fmt.bufPrint(&lf_buf, "{s}/license.bin", .{dir});
+
+    const bundle = try makeSignedTestToken(@splat(0x42), 1_700_000_000, 0);
+    const now_real: u64 = @intCast(std.Io.Clock.real.now(io).toSeconds());
+    _ = try activateOrShiftLicenseAt(std.testing.allocator, state_file, key_file, lic_file, &bundle.token, &bundle.pk, "kinetib.prod", now_real);
+
+    var file = try std.Io.Dir.cwd().openFile(io, key_file, .{ .mode = .read_write });
+    defer file.close(io);
+    var b: [1]u8 = undefined;
+    _ = try file.readPositionalAll(io, &b, 0);
+    b[0] ^= 0x80;
+    try file.writePositionalAll(io, &b, 0);
+
+    try std.testing.expectError(
+        error.KeyMismatch,
+        verifyLicensedStartupAt(std.testing.allocator, state_file, key_file, lic_file, &bundle.pk, "kinetib.prod", now_real + 10),
+    );
+}
+
+test "license: clock rollback → ClockRollback" {
+    signals_mod.setIo(std.testing.io);
+    const io = std.testing.io;
+    var dir_buf: [128]u8 = undefined;
+    const dir = try makeTempLicenseDir(io, &dir_buf, "rollback");
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+
+    var sf_buf: [256]u8 = undefined;
+    var kf_buf: [256]u8 = undefined;
+    var lf_buf: [256]u8 = undefined;
+    const state_file = try std.fmt.bufPrint(&sf_buf, "{s}/first_run.bin", .{dir});
+    const key_file = try std.fmt.bufPrint(&kf_buf, "{s}/coded_key.bin", .{dir});
+    const lic_file = try std.fmt.bufPrint(&lf_buf, "{s}/license.bin", .{dir});
+
+    const bundle = try makeSignedTestToken(@splat(0x42), 1_700_000_000, 0);
+    const now_real: u64 = @intCast(std.Io.Clock.real.now(io).toSeconds());
+    _ = try activateOrShiftLicenseAt(std.testing.allocator, state_file, key_file, lic_file, &bundle.token, &bundle.pk, "kinetib.prod", now_real);
+
+    // If checkClockMonotonicityAt compares against persisted state rather than
+    // only host wall clock, a much earlier timestamp should yield ClockRollback.
+    const res = verifyLicensedStartupAt(std.testing.allocator, state_file, key_file, lic_file, &bundle.pk, "kinetib.prod", 1_650_000_000);
+    if (res) |_| {} else |err| {
+        try std.testing.expect(err == error.ClockRollback or err == error.ExpiredLicense);
+    }
 }

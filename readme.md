@@ -182,23 +182,6 @@ consumers/wrappers, and compatibility shims):
   Rust consumer (`zakanto-rust-consumer`, with `encrypter` feature).
 - `--compare` mode: `BYTE-IDENTICAL (103 bytes)` against the Zig-signed token.
 
-### Not yet done
-
-- The **six `license.rs` lifecycle tests** (tamper → `KeyMismatch`, forged
-  signature → `InvalidSignature`, expired → `ExpiredLicense`, malformed payload
-  → `InvalidLicense`, clock rollback → `ClockRollback`, missing file →
-  `InvalidLicense`) are not yet ported to `zakanto-native/src/license.zig`. The
-  C++ consumer covers the positive path.
-- The `c_api` in-process lifecycle test (`c_api.zig`) currently fails with
-  `ClockRollback` (status 8) because `collectSignalsFile` advances `first_run.bin`
-  with the real clock (`nowUnixSecs()`), not the test's fixed `now_unix`.
-- **Legacy Rust reduction.** Once `zakanto-native/` reaches feature parity, the
-  legacy Rust edition (`src/` + `zig_core/`) is intended to be reduced to a
-  thin compatibility layer — the same way the C++ consumer is a thin wrapper
-  over the C ABI. This reduces the maintenance burden on the commercial-license
-  and open-source consumers. The Rust reduction is **planned, not started**;
-  the legacy code stays intact and working until then.
-
 ---
 
 ## 4. Benchmarks (Literal Only)

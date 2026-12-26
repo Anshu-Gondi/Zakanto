@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial
 //! Zakanto — local-first licensing, cryptographic token verification,
 //! and hardware-binding SDK.
 //!
@@ -133,4 +134,97 @@ pub export fn zakanto_unseal_kzsp(
     };
     written.* = n;
     return types.statusCode(.ok);
+}
+
+test "encrypter_c_api: null pointer validation" {
+    var pk: [32]u8 = undefined;
+    var sk: [32]u8 = undefined;
+    var buf: [256]u8 = undefined;
+    var written: usize = 0;
+    const pt = "hello";
+    const pw = "secret";
+
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_generate_x25519_keypair(null, &sk));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_generate_x25519_keypair(&pk, null));
+
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_seal_kzsr(null, pt, pt.len, &buf, buf.len, &written));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_seal_kzsr(&pk, null, pt.len, &buf, buf.len, &written));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_seal_kzsr(&pk, pt, pt.len, null, buf.len, &written));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_seal_kzsr(&pk, pt, pt.len, &buf, buf.len, null));
+
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_unseal_kzsr(null, &buf, buf.len, &buf, buf.len, &written));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_unseal_kzsr(&sk, null, buf.len, &buf, buf.len, &written));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_unseal_kzsr(&sk, &buf, buf.len, null, buf.len, &written));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_unseal_kzsr(&sk, &buf, buf.len, &buf, buf.len, null));
+
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_seal_kzsp(null, pw.len, pt, pt.len, &buf, buf.len, &written));
+    try std.testing.expectEqual(types.statusCode(.invalid_arg), zakanto_unseal_kzsp(null, pw.len, &buf, buf.len, &buf, buf.len, &written));
+}
+
+test "encrypter_c_api: KZSR roundtrip, short buffer, and tamper rejection" {
+    signals_mod.setIo(std.testing.io);
+
+    var pk: [32]u8 = undefined;
+    var sk: [32]u8 = undefined;
+    try std.testing.expectEqual(types.statusCode(.ok), zakanto_generate_x25519_keypair(&pk, &sk));
+
+    const msg = "zakanto-kzsr-payload";
+    var sealed: [512]u8 = undefined;
+    var sealed_len: usize = 0;
+
+    // Buffer too small
+    try std.testing.expectEqual(
+        types.statusCode(.buffer_too_small),
+        zakanto_seal_kzsr(&pk, msg, msg.len, &sealed, 8, &sealed_len),
+    );
+
+    try std.testing.expectEqual(
+        types.statusCode(.ok),
+        zakanto_seal_kzsr(&pk, msg, msg.len, &sealed, sealed.len, &sealed_len),
+    );
+    try std.testing.expect(sealed_len > msg.len);
+
+    var out: [512]u8 = undefined;
+    var out_len: usize = 0;
+    try std.testing.expectEqual(
+        types.statusCode(.ok),
+        zakanto_unseal_kzsr(&sk, &sealed, sealed_len, &out, out.len, &out_len),
+    );
+    try std.testing.expectEqualSlices(u8, msg, out[0..out_len]);
+
+    // Tamper last byte (AEAD tag / ciphertext)
+    var tampered = sealed;
+    tampered[sealed_len - 1] ^= 0x01;
+    try std.testing.expectEqual(
+        types.statusCode(.auth_failed),
+        zakanto_unseal_kzsr(&sk, &tampered, sealed_len, &out, out.len, &out_len),
+    );
+}
+
+test "encrypter_c_api: KZSP roundtrip and wrong passphrase" {
+    signals_mod.setIo(std.testing.io);
+
+    const msg = "zakanto-kzsp-payload";
+    const pw = "correct-horse-battery";
+    const wrong_pw = "wrong-passphrase";
+
+    var sealed: [512]u8 = undefined;
+    var sealed_len: usize = 0;
+    try std.testing.expectEqual(
+        types.statusCode(.ok),
+        zakanto_seal_kzsp(pw, pw.len, msg, msg.len, &sealed, sealed.len, &sealed_len),
+    );
+
+    var out: [512]u8 = undefined;
+    var out_len: usize = 0;
+    try std.testing.expectEqual(
+        types.statusCode(.ok),
+        zakanto_unseal_kzsp(pw, pw.len, &sealed, sealed_len, &out, out.len, &out_len),
+    );
+    try std.testing.expectEqualSlices(u8, msg, out[0..out_len]);
+
+    try std.testing.expectEqual(
+        types.statusCode(.auth_failed),
+        zakanto_unseal_kzsp(wrong_pw, wrong_pw.len, &sealed, sealed_len, &out, out.len, &out_len),
+    );
 }

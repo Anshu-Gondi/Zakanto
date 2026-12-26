@@ -1,8 +1,10 @@
 # Zakanto Commercial License
 
 **Version 1.0 — effective on the v0.3.0 release date.**
+**Licensor:** Anshu Gondi (New Delhi, India) — **agondi982@gmail.com**
+**SPDX Identifier:** `LicenseRef-Zakanto-Commercial`
 
-Zakanto is **dual-licensed**:
+Zakanto is **dual-licensed** (`GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial`):
 
 - **GPLv3** (see `LICENSE`) for open-source / copyleft use.
 - **Commercial License** (this document) for proprietary / closed-source
@@ -31,13 +33,19 @@ If you are distributing Zakanto v0.3.0+ only under GPLv3 (releasing your
 source, including the Corresponding Source, under GPLv3), or using it
 unmodified internally, you do **not** need the Commercial License.
 
+### 30-Day Evaluation
+
+You may use Zakanto v0.3.0+ internally for up to **30 days** to evaluate it
+in a non-production prototype without a Commercial License, provided you do
+not distribute the resulting binary.
+
 ---
 
 ## 2. Grant
 
 Subject to payment of the applicable fees and compliance with this
-Commercial License, the Licensor grants you a **worldwide, non-exclusive,
-non-transferable, non-sublicensable** license to:
+Commercial License, Anshu Gondi ("the Licensor") grants you a **worldwide,
+non-exclusive, non-transferable, non-sublicensable** license to:
 
 1. Use, copy, and modify Zakanto for your internal business purposes.
 2. Embed and distribute Zakanto (in binary form) as part of your product.
@@ -75,9 +83,10 @@ You may not:
 
 Commercial License fees, tier definitions, and support levels are set out in
 the applicable **Order Form** or **Master Agreement** between you and the
-Licensor. The Licensor may audit your use of Zakanto upon reasonable notice
-to verify compliance with this Commercial License. Undisclosed use is subject
-to the then-current fees plus a **2×** multiplier.
+Licensor. The Licensor may audit your use of Zakanto upon **30 days' prior
+written notice**, no more than once per 12 months, to verify compliance with
+this Commercial License. Undisclosed use is subject to the then-current fees
+plus a **2×** multiplier.
 
 ---
 
@@ -130,7 +139,8 @@ exclusive jurisdiction of the courts of **New Delhi, India**.
 
 ## 10. Contact
 
-Commercial License inquiries: **agondi982@gmail.com**
+Commercial License inquiries:
+**Anshu Gondi** — **agondi982@gmail.com** (New Delhi, India)
 
 ---
 

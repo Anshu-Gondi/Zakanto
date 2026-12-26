@@ -1,3 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial
+#
+# Zakanto — local-first licensing, cryptographic token verification,
+# and hardware-binding SDK.
+#
+# Copyright (C) 2026 Anshu Gondi
+#
+# This file is part of Zakanto v0.3.0 and later editions (covering
+# the native Zig/C-ABI core, language consumers/wrappers, and
+# compatibility shims). It is dual-licensed under the GNU General
+# Public License v3 (GPLv3) OR the Zakanto Commercial License — see
+# LICENSE and COMMERCIAL-LICENSE.md at the repository root.
+#
 [package]
 name = "zakanto-rust-consumer"
 version = "0.1.0"
@@ -8,6 +21,10 @@ publish = false
 [[bin]]
 name = "zakanto-rust-consumer"
 path = "src/main.rs"
+
+[[example]]
+name = "api_tour"
+path = "examples/api_tour.rs"
 
 [dependencies]
 # No runtime dependencies — the consumer is a thin FFI wrapper.

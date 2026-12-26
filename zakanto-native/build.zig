@@ -1,3 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial
+//
+// Zakanto — local-first licensing, cryptographic token verification,
+// and hardware-binding SDK.
+//
+// Copyright (C) 2026 Anshu Gondi
+//
+// This file is part of Zakanto v0.3.0 and later editions (covering
+// the native Zig/C-ABI core, language consumers/wrappers, and
+// compatibility shims). It is dual-licensed under the GNU General
+// Public License v3 (GPLv3) OR the Zakanto Commercial License — see
+// LICENSE and COMMERCIAL-LICENSE.md at the repository root.
+
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {

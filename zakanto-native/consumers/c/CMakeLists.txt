@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial
 # Zakanto — local-first licensing, cryptographic token verification,
 # and hardware-binding SDK.
 #
@@ -17,6 +18,8 @@ option(ZAKANTO_SHARED "Link against shared libzakanto instead of static" OFF)
 option(ZAKANTO_ENABLE_ENCRYPTER "Pass -Denable-encrypter=true to zig build" OFF)
 option(ZAKANTO_STRICT_WARNINGS "Enable strict compiler warnings" ON)
 option(ZAKANTO_COPY_DLL_POST_BUILD "Copy zakanto.dll next to the executable on Windows" ON)
+option(ZAKANTO_BUILD_EXAMPLES "Build C C-ABI usage example executables" ON)
+option(ZAKANTO_SANITIZERS "Enable AddressSanitizer/LeakSanitizer/UBSan on consumer targets" OFF)
 option(ZAKANTO_CHECK_C99 "Add a C99 header/ABI compile-check target" OFF)
 option(ZAKANTO_CHECK_C11 "Add a C11 header/ABI compile-check target" OFF)
 option(ZAKANTO_CHECK_C23 "Add a C23 header/ABI compile-check target" OFF)
@@ -97,24 +100,60 @@ if(ZAKANTO_BUILD_ZIG_LIB)
     )
 endif()
 
-add_executable(zakanto_c_consumer
-    main.c
-    bench.c
-)
+function(zakanto_configure_c_target target_name c_std)
+  set_target_properties(${target_name} PROPERTIES
+      C_STANDARD ${c_std}
+      C_STANDARD_REQUIRED ON
+      C_EXTENSIONS OFF
+  )
 
-set_target_properties(zakanto_c_consumer PROPERTIES
-    C_STANDARD ${ZAKANTO_C_STANDARD}
-    C_STANDARD_REQUIRED ON
-    C_EXTENSIONS OFF
-)
+  target_include_directories(${target_name} PRIVATE
+      "${ZAKANTO_INCLUDE_DIR}"
+      "${ZAKANTO_INSTALLED_INCLUDE_DIR}"
+  )
+  if(ZAKANTO_ENABLE_ENCRYPTER)
+    target_compile_definitions(${target_name} PRIVATE ZAKANTO_HAS_ENCRYPTER=1)
+  endif()
 
-target_include_directories(zakanto_c_consumer PRIVATE
-    "${ZAKANTO_INCLUDE_DIR}"
-    "${ZAKANTO_INSTALLED_INCLUDE_DIR}"
-)
-if(ZAKANTO_ENABLE_ENCRYPTER)
-  target_compile_definitions(zakanto_c_consumer PRIVATE ZAKANTO_HAS_ENCRYPTER=1)
-endif()
+  if(ZAKANTO_BUILD_ZIG_LIB)
+    add_dependencies(${target_name} zakanto_zig_build)
+  endif()
+
+  target_link_libraries(${target_name} PRIVATE zakanto::core)
+
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(${target_name} PRIVATE pthread dl m c)
+  endif()
+
+  if(ZAKANTO_STRICT_WARNINGS)
+    if(MSVC)
+      target_compile_options(${target_name} PRIVATE /W4 /WX)
+    else()
+      target_compile_options(${target_name} PRIVATE
+              -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror
+          )
+    endif()
+  endif()
+
+  if(ZAKANTO_SANITIZERS)
+    if(MSVC)
+      target_compile_options(${target_name} PRIVATE /fsanitize=address /fno-omit-frame-pointer)
+    else()
+      set(ZAKANTO_SAN_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_compile_options(${target_name} PRIVATE ${ZAKANTO_SAN_FLAGS})
+      target_link_options(${target_name} PRIVATE ${ZAKANTO_SAN_FLAGS})
+    endif()
+  endif()
+
+  if(WIN32 AND ZAKANTO_SHARED AND ZAKANTO_COPY_DLL_POST_BUILD)
+    add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${ZAKANTO_LIB_PATH}"
+                "$<TARGET_FILE_DIR:${target_name}>"
+            COMMENT "Copying zakanto.dll beside ${target_name}"
+        )
+  endif()
+endfunction()
 
 if(ZAKANTO_SHARED)
   add_library(zakanto::core SHARED IMPORTED)
@@ -135,15 +174,6 @@ if(ZAKANTO_SHARED)
         message(FATAL_ERROR "ZAKANTO_SHARED=ON on Windows requires import lib at '${ZAKANTO_IMPLIB_PATH}'")
       endif()
     endif()
-
-    if(ZAKANTO_COPY_DLL_POST_BUILD)
-      add_custom_command(TARGET zakanto_c_consumer POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "${ZAKANTO_LIB_PATH}"
-                    "$<TARGET_FILE_DIR:zakanto_c_consumer>"
-                COMMENT "Copying zakanto.dll beside consumer executable"
-            )
-    endif()
   endif()
 else()
   add_library(zakanto::core STATIC IMPORTED)
@@ -153,24 +183,17 @@ else()
     )
 endif()
 
-if(ZAKANTO_BUILD_ZIG_LIB)
-  add_dependencies(zakanto_c_consumer zakanto_zig_build)
-endif()
+add_executable(zakanto_c_consumer
+    main.c
+    bench.c
+)
+zakanto_configure_c_target(zakanto_c_consumer "${ZAKANTO_C_STANDARD}")
 
-target_link_libraries(zakanto_c_consumer PRIVATE zakanto::core)
-
-if(UNIX AND NOT APPLE)
-  target_link_libraries(zakanto_c_consumer PRIVATE pthread dl m c)
-endif()
-
-if(ZAKANTO_STRICT_WARNINGS)
-  if(MSVC)
-    target_compile_options(zakanto_c_consumer PRIVATE /W4 /WX)
-  else()
-    target_compile_options(zakanto_c_consumer PRIVATE
-            -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror
-        )
-  endif()
+if(ZAKANTO_BUILD_EXAMPLES)
+  add_executable(zakanto_c_api_tour
+      examples/api_tour.c
+  )
+  zakanto_configure_c_target(zakanto_c_api_tour "${ZAKANTO_C_STANDARD}")
 endif()
 
 function(zakanto_add_c_compat_check target_name c_std)
@@ -199,6 +222,13 @@ function(zakanto_add_c_compat_check target_name c_std)
       target_compile_options(${target_name} PRIVATE
                 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror
             )
+    endif()
+  endif()
+  if(ZAKANTO_SANITIZERS)
+    if(MSVC)
+      target_compile_options(${target_name} PRIVATE /fsanitize=address /fno-omit-frame-pointer)
+    else()
+      target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     endif()
   endif()
 endfunction()

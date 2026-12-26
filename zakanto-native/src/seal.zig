@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-Zakanto-Commercial
 //! Zakanto — local-first licensing, cryptographic token verification,
 //! and hardware-binding SDK.
 //!
